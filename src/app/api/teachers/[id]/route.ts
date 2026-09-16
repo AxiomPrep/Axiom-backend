@@ -1,0 +1,39 @@
+import { requireProfile } from "@/lib/auth";
+import { handleError, json } from "@/lib/http";
+import { ApiError } from "@/lib/types";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+export async function GET(_req: Request, ctx: Ctx) {
+  try {
+    const { id } = await ctx.params;
+    const { supabase } = await requireProfile();
+
+    const { data: teacher, error } = await supabase
+      .from("teachers")
+      .select("*")
+      .eq("id", id)
+      .single();
+    if (error || !teacher) throw new ApiError(404, "not_found", "Teacher not found");
+
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("full_name, email")
+      .eq("id", id)
+      .maybeSingle();
+
+    const { data: contents } = await supabase
+      .from("contents")
+      .select("id, title, type, is_free_preview, is_published, sort_order, batch_id")
+      .eq("teacher_id", id)
+      .eq("is_published", true)
+      .order("sort_order");
+
+    return json({
+      teacher: { ...teacher, full_name: profile?.full_name, email: profile?.email },
+      contents: contents ?? [],
+    });
+  } catch (err) {
+    return handleError(err);
+  }
+}
