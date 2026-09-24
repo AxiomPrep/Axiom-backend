@@ -18,7 +18,7 @@ const exchangeSchema = z
     credential: z.string().optional(),
     access_token: z.string().optional(),
     accessToken: z.string().optional(),
-    refresh_token: z.string().optional(),
+    token: z.string().optional(),
     email: z.string().optional(),
     name: z.string().optional(),
     sub: z.string().optional(),
@@ -34,8 +34,17 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = exchangeSchema.parse(await req.json().catch(() => ({})));
-    const idToken = pickToken(body.id_token, body.idToken, body.credential);
+    const idToken = pickToken(body.id_token, body.idToken, body.credential, looksLikeJwt(body.token || "") ? body.token : undefined);
     const accessToken = pickToken(body.access_token, body.accessToken);
+    const provided = [body.id_token, body.idToken, body.credential, body.access_token, body.accessToken, body.token];
+    const onlyFake = provided.some(Boolean) && provided.filter(Boolean).every((v) => isFakeFrontendToken(v));
+    if (onlyFake) {
+      throw new ApiError(
+        401,
+        "fake_google_session",
+        "Send Google credential/id_token JWT, not a google.* placeholder"
+      );
+    }
     const isExchange =
       Boolean(idToken || accessToken || body.email || body.sub || body.provider === "google");
 
@@ -83,7 +92,13 @@ async function exchangeGoogle(body: {
         expires_in: 3600,
         token_type: "bearer" as const,
       };
-      if (body.refresh_token) await persistAuthSession({ access_token: body.access_token, refresh_token: body.refresh_token });
+      if (body.refresh_token) {
+        try {
+          await persistAuthSession({ access_token: body.access_token, refresh_token: body.refresh_token });
+        } catch {
+          /* Bearer token is enough */
+        }
+      }
       return authSessionJson({ user: existing.data.user, session });
     }
   }
@@ -108,7 +123,11 @@ async function exchangeGoogle(body: {
         body.access_token && !isFakeFrontendToken(body.access_token) ? body.access_token : undefined,
     });
     if (!viaIdToken.error && viaIdToken.data.session && viaIdToken.data.user) {
-      await persistAuthSession(viaIdToken.data.session);
+      try {
+        await persistAuthSession(viaIdToken.data.session);
+      } catch {
+        /* Bearer token is enough */
+      }
       await upsertProfile(viaIdToken.data.user.id, viaIdToken.data.user.email ?? email, name);
       return authSessionJson(viaIdToken.data);
     }
@@ -119,9 +138,20 @@ async function exchangeGoogle(body: {
     name,
     sub: body.sub || claims.sub,
   });
-  await persistAuthSession(minted.session);
+  const session = minted.session;
+  if (!session?.access_token || !minted.user) {
+    throw new ApiError(401, "google_signin_failed", "Could not sign in this existing Google account");
+  }
+  try {
+    await persistAuthSession({
+      access_token: session.access_token,
+      refresh_token: session.refresh_token ?? "",
+    });
+  } catch {
+    /* Bearer token is enough */
+  }
   await upsertProfile(minted.user.id, minted.user.email ?? email, name);
-  return authSessionJson(minted);
+  return authSessionJson({ user: minted.user, session });
 }
 
 async function upsertProfile(id: string, email: string, name: string) {
@@ -130,6 +160,63 @@ async function upsertProfile(id: string, email: string, name: string) {
     { id, email, full_name: name, role: "student" },
     { onConflict: "id" }
   );
+}
+
+type AuthUser = { id: string; email?: string | null };
+
+async function findUserByEmail(email: string): Promise<AuthUser | null> {
+  const admin = createAdminClient();
+  const target = email.toLowerCase();
+  const profile = await admin.from("profiles").select("id").eq("email", target).maybeSingle();
+  if (profile.data?.id) {
+    const byId = await admin.auth.admin.getUserById(profile.data.id);
+    if (byId.data.user) return byId.data.user;
+  }
+  for (let page = 1; page <= 15; page += 1) {
+    const listed = await admin.auth.admin.listUsers({ page, perPage: 200 });
+    if (listed.error) break;
+    const found = listed.data.users.find((u) => u.email?.toLowerCase() === target);
+    if (found) return found;
+    if (listed.data.users.length < 200) break;
+  }
+  return null;
+}
+
+async function verifyLinkSession(email: string, emailOtp?: string, hashedToken?: string, actionLink?: string) {
+  const publicClient = createPublicAuthClient();
+  const types = ["magiclink", "email", "recovery", "signup"] as const;
+  if (emailOtp) {
+    for (const type of types) {
+      const verified = await publicClient.auth.verifyOtp({ email, token: emailOtp, type });
+      if (!verified.error && verified.data.session && verified.data.user) return verified.data;
+    }
+  }
+  if (hashedToken) {
+    for (const type of types) {
+      const verified = await publicClient.auth.verifyOtp({ token_hash: hashedToken, type });
+      if (!verified.error && verified.data.session && verified.data.user) return verified.data;
+    }
+  }
+  const fromLink = tokenFromActionLink(actionLink);
+  if (fromLink) {
+    for (const type of types) {
+      const asHash = await publicClient.auth.verifyOtp({ token_hash: fromLink, type });
+      if (!asHash.error && asHash.data.session && asHash.data.user) return asHash.data;
+      const asToken = await publicClient.auth.verifyOtp({ email, token: fromLink, type });
+      if (!asToken.error && asToken.data.session && asToken.data.user) return asToken.data;
+    }
+  }
+  return null;
+}
+
+function tokenFromActionLink(link?: string | null) {
+  if (!link) return null;
+  try {
+    const url = new URL(link);
+    return url.searchParams.get("token") || url.searchParams.get("token_hash");
+  } catch {
+    return null;
+  }
 }
 
 async function mintSessionForGoogleUser(input: { email: string; name: string; sub: string }) {
@@ -149,41 +236,37 @@ async function mintSessionForGoogleUser(input: { email: string; name: string; su
     throw new ApiError(400, "google_user_failed", created.error.message);
   }
 
-  if (!created.data.user && created.error) {
-    const listed = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-    const existing = listed.data.users.find((u) => u.email?.toLowerCase() === input.email);
-    if (existing && !existing.email_confirmed_at) {
-      await admin.auth.admin.updateUserById(existing.id, { email_confirm: true });
-    }
-  }
-
-  const link = await admin.auth.admin.generateLink({
-    type: "magiclink",
-    email: input.email,
-  });
-  if (link.error || !link.data) {
-    throw new ApiError(401, "google_signin_failed", link.error?.message || "Could not sign in Google user");
-  }
-
-  const properties = (link.data as { properties?: { email_otp?: string; hashed_token?: string } }).properties;
-  const otp = properties?.email_otp;
-  if (!otp) {
-    throw new ApiError(401, "google_signin_failed", "Could not issue a session for this Google account");
-  }
-
-  const publicClient = createPublicAuthClient();
-  for (const type of ["magiclink", "email", "signup"] as const) {
-    const verified = await publicClient.auth.verifyOtp({
-      email: input.email,
-      token: otp,
-      type,
+  const existing = created.data.user || (await findUserByEmail(input.email));
+  if (existing) {
+    const meta = (existing as { user_metadata?: Record<string, unknown> }).user_metadata || {};
+    await admin.auth.admin.updateUserById(existing.id, {
+      email_confirm: true,
+      user_metadata: {
+        ...meta,
+        full_name: input.name,
+        name: input.name,
+        google_sub: input.sub,
+        provider: "google",
+      },
     });
-    if (!verified.error && verified.data.session && verified.data.user) {
-      return { user: verified.data.user, session: verified.data.session };
-    }
   }
 
-  throw new ApiError(401, "google_signin_failed", "Google session exchange failed");
+  for (const genType of ["magiclink", "recovery"] as const) {
+    const link = await admin.auth.admin.generateLink({ type: genType, email: input.email });
+    if (link.error || !link.data) continue;
+    const properties = (link.data as {
+      properties?: { email_otp?: string; hashed_token?: string; action_link?: string };
+    }).properties;
+    const session = await verifyLinkSession(
+      input.email,
+      properties?.email_otp,
+      properties?.hashed_token,
+      properties?.action_link
+    );
+    if (session?.session && session.user) return session;
+  }
+
+  throw new ApiError(401, "google_signin_failed", "Could not sign in this existing Google account");
 }
 
 async function startGoogleOAuth(req: Request, redirectOverride?: string) {
