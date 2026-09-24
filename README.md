@@ -1,6 +1,7 @@
-# Axiom
+# Axiom Prep
 
 JEE / NEET learning app: practice, teachers, originals, reading, and study habits in one place.
+
 
 ## What’s in the app
 
@@ -25,7 +26,7 @@ JEE / NEET learning app: practice, teachers, originals, reading, and study habit
 
 ### Top Teachers
 - Teacher list and chapter modules
-- Lecture videos (YouTube links play inside Axiom) and PDF notes
+- Lecture videos (YouTube links play inside Axiom Prep) and PDF notes
 - Bridge into related PYQ / practice where linked
 
 ### Originals
@@ -58,7 +59,7 @@ Five plans:
 
 | Plan | Price |
 |---|---|
-| Axiom Complete | ₹399/mo |
+| Axiom Prep Complete | ₹399/mo |
 | Mentorship A | ₹249/mo |
 | Mentorship B | ₹449/mo |
 | Complete + Mentorship A | ₹499/mo |

@@ -19,7 +19,11 @@ export async function createServerSupabase() {
       ) {
         try {
           cookiesToSet.forEach(({ name, value, options }) =>
-            cookieStore.set(name, value, options)
+            cookieStore.set(name, value, {
+              ...options,
+              path: "/",
+              sameSite: "lax",
+            })
           );
         } catch {
           // Called from a Server Component; ignore.
@@ -27,4 +31,20 @@ export async function createServerSupabase() {
       },
     },
   });
+}
+
+export async function persistAuthSession(session: {
+  access_token: string;
+  refresh_token: string;
+}) {
+  const supabase = await createServerSupabase();
+  await supabase.auth.setSession({
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+  });
+}
+
+export async function clearAuthSession() {
+  const supabase = await createServerSupabase();
+  await supabase.auth.signOut();
 }
