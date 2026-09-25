@@ -1,9 +1,11 @@
+import { requireProfile } from "@/lib/auth";
 import { handleError, json } from "@/lib/http";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { facultySlug } from "@/lib/faculty";
 
 export async function GET(req: Request) {
   try {
+    await requireProfile();
     const subject = new URL(req.url).searchParams.get("subject");
     const admin = createAdminClient();
 

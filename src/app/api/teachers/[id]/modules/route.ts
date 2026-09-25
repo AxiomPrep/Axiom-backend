@@ -1,3 +1,4 @@
+import { requireProfile } from "@/lib/auth";
 import { handleError, json } from "@/lib/http";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveTeacherId } from "@/lib/faculty";
@@ -7,6 +8,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(req: Request, ctx: Ctx) {
   try {
+    await requireProfile();
     const { id } = await ctx.params;
     const teacherId = await resolveTeacherId(id);
     if (!teacherId) throw new ApiError(404, "teacher_not_found", "Teacher not found");
