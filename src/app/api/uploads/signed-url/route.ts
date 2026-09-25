@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireRole } from "@/lib/auth";
+import { requireAdminAccess, requireRole } from "@/lib/auth";
 import { handleError, json } from "@/lib/http";
 import { createSignedUpload } from "@/lib/uploads";
 
@@ -11,13 +11,23 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const { profile } = await requireRole(["teacher", "admin"]);
+    let userId = "";
+    let folder: string | undefined;
+    try {
+      const seeded = await requireAdminAccess(req);
+      userId = seeded.profile.email || seeded.profile.id;
+      folder = `admin/${String(userId).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    } catch {
+      const { profile } = await requireRole(["teacher", "admin"]);
+      userId = profile.id;
+      folder = `teachers/${profile.id}`;
+    }
     const body = schema.parse(await req.json());
     const upload = await createSignedUpload({
       kind: body.kind,
-      userId: profile.id,
+      userId,
       filename: body.filename,
-      folder: body.folder || `teachers/${profile.id}`,
+      folder: body.folder || folder,
     });
     return json(upload);
   } catch (err) {

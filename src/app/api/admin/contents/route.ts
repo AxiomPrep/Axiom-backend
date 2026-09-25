@@ -57,23 +57,15 @@ type IncomingFile = {
   contentType?: string;
 };
 
-function blobLike(value: unknown): value is Blob {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Blob).arrayBuffer === "function" &&
-    typeof (value as Blob).size === "number" &&
-    (value as Blob).size > 0
-  );
-}
-
 async function fileFromFormPart(value: FormDataEntryValue | null, fallbackName: string): Promise<IncomingFile | null> {
   if (!value || typeof value === "string") return null;
-  if (!blobLike(value)) return null;
-  const named = value as Blob & { name?: string; type?: string };
+  const named = value as Blob & { name?: string; type?: string; arrayBuffer?: () => Promise<ArrayBuffer> };
+  if (typeof named.arrayBuffer !== "function") return null;
+  const bytes = await named.arrayBuffer();
+  if (!bytes || bytes.byteLength === 0) return null;
   return {
     filename: (named.name && String(named.name).trim()) || fallbackName,
-    bytes: await value.arrayBuffer(),
+    bytes,
     contentType: named.type || undefined,
   };
 }
@@ -125,6 +117,7 @@ function payloadFromFields(
     description: get("description") || null,
     is_published: flags?.published ?? get("is_published") !== "false",
     is_free_preview: flags?.preview ?? get("is_free_preview") === "true",
+    storage_path: get("storage_path") || null,
     file,
   };
 }
@@ -153,6 +146,14 @@ async function payloadFromJson(req: Request) {
       preview: body.is_free_preview === true,
     }
   );
+}
+
+function safeStoragePath(raw: string | null) {
+  if (!raw) return null;
+  const path = raw.replace(/\\/g, "/").replace(/^\/+/, "").trim();
+  if (!path || path.includes("..")) return null;
+  if (!path.startsWith("admin/") && !path.startsWith("teachers/")) return null;
+  return path;
 }
 
 function usableLink(url: string | null) {
@@ -239,7 +240,7 @@ export async function POST(req: Request) {
       throw new ApiError(400, "title_required", "title is required");
     }
 
-    let storagePath: string | null = null;
+    let storagePath = safeStoragePath(payload.storage_path);
     let fileUrl: string | null = null;
     if (payload.file) {
       const filename = filenameWithExt(payload.file.filename, payload.file.contentType);
@@ -252,8 +253,6 @@ export async function POST(req: Request) {
           folder: `admin/${(profile.email || profile.id).replace(/[^a-zA-Z0-9._-]/g, "_")}`,
         });
         storagePath = uploaded.storage_path;
-        const signed = await createSignedContentUrl(storagePath);
-        fileUrl = signed.url;
       } catch (err) {
         console.error("[admin/contents] invalid_extension_or_upload", {
           filename,
@@ -263,6 +262,10 @@ export async function POST(req: Request) {
         });
         throw err;
       }
+    }
+    if (storagePath) {
+      const signed = await createSignedContentUrl(storagePath);
+      fileUrl = signed.url;
     }
 
     const link = payload.external_url?.trim() || null;
