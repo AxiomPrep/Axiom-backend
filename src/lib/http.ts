@@ -20,6 +20,11 @@ export async function handleError(err: unknown) {
   if (err instanceof ZodError) {
     return json({ error: "validation_error", message: err.flatten() }, 400);
   }
+  const pg = err as { message?: string; code?: string };
+  if (pg?.message) {
+    console.error(err);
+    return json({ error: pg.code || "db_error", message: pg.message }, 400);
+  }
   console.error(err);
   return json({ error: "internal_error", message: "Unexpected server error" }, 500);
 }

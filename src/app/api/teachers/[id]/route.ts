@@ -1,6 +1,7 @@
-import { requireProfile } from "@/lib/auth";
 import { handleError, json } from "@/lib/http";
 import { isSchemaError } from "@/lib/schema";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveTeacherId } from "@/lib/faculty";
 import { ApiError } from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -8,36 +9,36 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function GET(_req: Request, ctx: Ctx) {
   try {
     const { id } = await ctx.params;
-    const { supabase } = await requireProfile();
+    const teacherId = await resolveTeacherId(id);
+    if (!teacherId) throw new ApiError(404, "not_found", "Teacher not found");
+    const admin = createAdminClient();
 
-    const { data: teacher, error } = await supabase
-      .from("teachers")
-      .select("*")
-      .eq("id", id)
-      .single();
+    const { data: teacher, error } = await admin.from("teachers").select("*").eq("id", teacherId).single();
     if (error || !teacher) throw new ApiError(404, "not_found", "Teacher not found");
 
-    const { data: profile } = await supabase
+    const { data: profile } = await admin
       .from("profiles")
       .select("full_name, email")
-      .eq("id", id)
+      .eq("id", teacherId)
       .maybeSingle();
 
-    const first = await supabase
+    const first = await admin
       .from("contents")
       .select(
         "id, title, type, description, is_free_preview, is_published, sort_order, batch_id, chapter_id, module, class_level, created_at"
       )
-      .eq("teacher_id", id)
+      .eq("teacher_id", teacherId)
       .eq("is_published", true)
       .order("sort_order");
     const contents =
       first.error && isSchemaError(first.error)
         ? (
-            await supabase
+            await admin
               .from("contents")
-              .select("id, title, type, description, is_free_preview, is_published, sort_order, batch_id, chapter_id, created_at")
-              .eq("teacher_id", id)
+              .select(
+                "id, title, type, description, is_free_preview, is_published, sort_order, batch_id, chapter_id, created_at"
+              )
+              .eq("teacher_id", teacherId)
               .eq("is_published", true)
               .order("sort_order")
           ).data

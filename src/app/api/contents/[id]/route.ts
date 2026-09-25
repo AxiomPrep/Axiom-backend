@@ -2,6 +2,7 @@ import { z } from "zod";
 import { requireProfile } from "@/lib/auth";
 import { assertFeature } from "@/lib/entitlements";
 import { createSignedContentUrl } from "@/lib/content";
+import { createAdminClient } from "@/lib/supabase/admin";
 import {
   awardSilverForLectureSeconds,
   logStudyActivity,
@@ -15,8 +16,8 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function GET(_req: Request, ctx: Ctx) {
   try {
     const { id } = await ctx.params;
-    const { supabase, profile } = await requireProfile();
-    const { data: content, error } = await supabase
+    const admin = createAdminClient();
+    const { data: content, error } = await admin
       .from("contents")
       .select("*")
       .eq("id", id)
@@ -27,6 +28,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     let url: string | null = content.external_url;
     if (!url && content.storage_path) {
       if (!content.is_free_preview) {
+        const { supabase, profile } = await requireProfile();
         await assertFeature(supabase, profile.id, "premium");
       }
       const signed = await createSignedContentUrl(content.storage_path);

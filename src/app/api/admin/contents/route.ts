@@ -4,6 +4,7 @@ import { createSignedContentUrl } from "@/lib/content";
 import { handleError, json } from "@/lib/http";
 import { isSchemaError } from "@/lib/schema";
 import { uploadContentBytes } from "@/lib/uploads";
+import { ensureChapter, ensureFacultyTeacher } from "@/lib/faculty";
 import { ApiError } from "@/lib/types";
 
 const MODULES = new Set([
@@ -46,13 +47,9 @@ async function parsePayload(req: Request) {
     const file = form.get("file");
     return {
       title: String(form.get("title") || "").trim(),
-      destination: String(
-        form.get("destination") ||
-          form.get("destination_id") ||
-          form.get("module") ||
-          form.get("slot_id") ||
-          ""
-      ).trim(),
+      destination: String(form.get("destination") || form.get("destination_id") || "").trim(),
+      moduleKey: String(form.get("module") || form.get("slot_id") || "").trim(),
+      teacher: String(form.get("teacher") || "").trim() || null,
       subject_id: String(form.get("subject_id") || form.get("subject") || "").trim() || null,
       chapter_id: String(form.get("chapter_id") || form.get("chapter") || "").trim() || null,
       class_level: String(form.get("class_level") || form.get("class") || "").trim() || null,
@@ -71,7 +68,9 @@ async function parsePayload(req: Request) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   return {
     title: String(body.title || "").trim(),
-    destination: String(body.destination || body.destination_id || body.module || body.slot_id || "").trim(),
+    destination: String(body.destination || body.destination_id || "").trim(),
+    moduleKey: String(body.module || body.slot_id || "").trim(),
+    teacher: body.teacher ? String(body.teacher) : null,
     subject_id: body.subject_id ? String(body.subject_id) : body.subject ? String(body.subject) : null,
     chapter_id: body.chapter_id ? String(body.chapter_id) : body.chapter ? String(body.chapter) : null,
     class_level: body.class_level ? String(body.class_level) : body.class ? String(body.class) : null,
@@ -148,18 +147,30 @@ export async function POST(req: Request) {
     const notes: string[] = [];
     if (payload.description) notes.push(payload.description);
     if (payload.destination) notes.push(`destination:${payload.destination}`);
+    if (payload.teacher) notes.push(`teacher:${payload.teacher}`);
     if (payload.subject_id && !UUID.test(payload.subject_id)) notes.push(`subject:${payload.subject_id}`);
     if (payload.chapter_id && !UUID.test(payload.chapter_id)) notes.push(`chapter:${payload.chapter_id}`);
 
-    const contentModule = mapModule(payload.destination) || mapModule(payload.chapter_id);
+    const contentModule =
+      mapModule(payload.moduleKey) || mapModule(payload.destination) || mapModule(payload.chapter_id);
     const classLevel = payload.class_level === "11" || payload.class_level === "12" ? payload.class_level : null;
-    const chapterId = payload.chapter_id && UUID.test(payload.chapter_id) ? payload.chapter_id : null;
-    const teacherId = UUID.test(profile.id) && profile.id !== "00000000-0000-0000-0000-000000000000" ? profile.id : null;
+    const teacherId =
+      (await ensureFacultyTeacher({
+        name: payload.teacher,
+        subject: payload.subject_id,
+      })) ||
+      (UUID.test(profile.id) && profile.id !== "00000000-0000-0000-0000-000000000000" ? profile.id : null);
+    const chapterId =
+      (payload.chapter_id && UUID.test(payload.chapter_id) ? payload.chapter_id : null) ||
+      (await ensureChapter({
+        title: payload.chapter_id,
+        subjectSlug: payload.subject_id,
+        classLevel,
+      }));
+    const freePreview =
+      payload.is_free_preview || /teacher/i.test(payload.destination) || payload.destination === "top-teachers";
 
     const admin = createAdminClient();
-    if (teacherId) {
-      await admin.from("teachers").upsert({ id: teacherId }, { onConflict: "id" });
-    }
 
     const row: Record<string, unknown> = {
       title: payload.title,
@@ -172,7 +183,7 @@ export async function POST(req: Request) {
       module: contentModule,
       class_level: classLevel,
       is_published: payload.is_published,
-      is_free_preview: payload.is_free_preview,
+      is_free_preview: freePreview,
     };
 
     let { data, error } = await admin.from("contents").insert(row).select("*").single();
@@ -200,6 +211,35 @@ export async function POST(req: Request) {
       },
       201
     );
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    await requireAdminAccess();
+    const id = new URL(req.url).searchParams.get("id");
+    if (!id || !UUID.test(id)) {
+      throw new ApiError(400, "id_required", "id must be a content uuid");
+    }
+    const admin = createAdminClient();
+    const { data: existing, error: findErr } = await admin
+      .from("contents")
+      .select("id, storage_path")
+      .eq("id", id)
+      .maybeSingle();
+    if (findErr) throw findErr;
+    if (!existing) throw new ApiError(404, "not_found", "Content not found");
+
+    if (existing.storage_path) {
+      const bucket = process.env.CONTENT_BUCKET || "axiom-content";
+      await admin.storage.from(bucket).remove([existing.storage_path]);
+    }
+
+    const { error } = await admin.from("contents").delete().eq("id", id);
+    if (error) throw error;
+    return json({ deleted: true, id });
   } catch (err) {
     return handleError(err);
   }
