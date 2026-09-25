@@ -2,6 +2,7 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { handleError, json } from "@/lib/http";
+import { isSchemaError } from "@/lib/schema";
 import { ApiError } from "@/lib/types";
 
 const batchSchema = z.object({
@@ -55,20 +56,23 @@ export async function GET() {
   try {
     await requireRole(["admin"]);
     const admin = createAdminClient();
-    const [batches, tests, subjects, chapters] = await Promise.all([
+    const [batches, tests, subjects, chapters, contents] = await Promise.all([
       admin.from("batches").select("*").order("created_at", { ascending: false }),
       admin.from("tests").select("*").order("created_at", { ascending: false }),
       admin.from("subjects").select("*").order("name"),
       admin.from("chapters").select("*").order("sort_order"),
+      admin.from("contents").select("*").order("created_at", { ascending: false }),
     ]);
     for (const r of [batches, tests, subjects, chapters]) {
       if (r.error) throw r.error;
     }
+    if (contents.error && !isSchemaError(contents.error)) throw contents.error;
     return json({
       batches: batches.data ?? [],
       tests: tests.data ?? [],
       subjects: subjects.data ?? [],
       chapters: chapters.data ?? [],
+      contents: contents.error ? [] : contents.data ?? [],
     });
   } catch (err) {
     return handleError(err);

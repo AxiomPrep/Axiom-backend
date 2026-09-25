@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import { z } from "zod";
 import { handleError, json } from "@/lib/http";
 import { ApiError } from "@/lib/types";
@@ -266,7 +267,32 @@ async function mintSessionForGoogleUser(input: { email: string; name: string; su
     if (session?.session && session.user) return session;
   }
 
-  throw new ApiError(401, "google_signin_failed", "Could not sign in this existing Google account");
+  if (!existing) {
+    throw new ApiError(401, "google_signin_failed", "Could not sign in this Google account");
+  }
+
+  const password = `${randomBytes(24).toString("base64url")}Aa1!`;
+  const updated = await admin.auth.admin.updateUserById(existing.id, {
+    password,
+    email_confirm: true,
+  });
+  if (updated.error) {
+    throw new ApiError(401, "google_signin_failed", updated.error.message);
+  }
+
+  const publicClient = createPublicAuthClient();
+  const signed = await publicClient.auth.signInWithPassword({
+    email: input.email,
+    password,
+  });
+  if (!signed.data.session || !signed.data.user) {
+    throw new ApiError(
+      401,
+      "google_signin_failed",
+      signed.error?.message || "Could not sign in this existing Google account"
+    );
+  }
+  return signed.data;
 }
 
 async function startGoogleOAuth(req: Request, redirectOverride?: string) {

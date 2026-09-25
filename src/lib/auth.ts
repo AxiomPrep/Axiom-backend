@@ -72,6 +72,48 @@ export async function requireRole(roles: UserRole[]) {
   return ctx;
 }
 
+export function seededAdminEmails() {
+  const extra = (process.env.ADMIN_SEED_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return Array.from(new Set(["admin@axiomprep.com", ...extra]));
+}
+
+export function isSeededAdminEmail(email: string | null | undefined) {
+  if (!email) return false;
+  return seededAdminEmails().includes(email.trim().toLowerCase());
+}
+
+/** JWT admin role, or seeded admin email header used by the Netlify admin desk. */
+export async function requireAdminAccess() {
+  const headerList = await headers();
+  const seedEmail = (headerList.get("x-admin-email") || "").trim().toLowerCase();
+  if (seedEmail && isSeededAdminEmail(seedEmail)) {
+    const admin = createAdminClient();
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("*")
+      .ilike("email", seedEmail)
+      .maybeSingle();
+    const resolved =
+      (profile as Profile | null) ||
+      ({
+        id: "00000000-0000-0000-0000-000000000000",
+        role: "admin",
+        full_name: seedEmail.split("@")[0] || "Admin",
+        email: seedEmail,
+        phone: null,
+        exam_track: "jee",
+        avatar_url: null,
+        created_at: new Date().toISOString(),
+      } satisfies Profile);
+    return { supabase: admin, user: { id: resolved.id, email: seedEmail }, profile: resolved, seeded: true };
+  }
+
+  return { ...(await requireRole(["admin"])), seeded: false };
+}
+
 export async function requireUserFromBearer(authHeader: string | null) {
   if (!authHeader?.startsWith("Bearer ")) {
     throw new ApiError(401, "unauthorized", "Authentication required");

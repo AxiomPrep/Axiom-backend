@@ -1,6 +1,7 @@
 import { requireProfile } from "@/lib/auth";
 import { userHasBatchAccess, userHasFeature } from "@/lib/entitlements";
 import { handleError, json } from "@/lib/http";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function GET(req: Request) {
   try {
@@ -9,8 +10,9 @@ export async function GET(req: Request) {
     const batchId = searchParams.get("batch_id");
     const type = searchParams.get("type");
     const teacherId = searchParams.get("teacher_id");
+    const admin = createAdminClient();
 
-    let q = supabase
+    let q = admin
       .from("contents")
       .select("*")
       .eq("is_published", true)
@@ -39,6 +41,12 @@ export async function GET(req: Request) {
         is_free_preview: c.is_free_preview,
         batch_id: c.batch_id,
         teacher_id: c.teacher_id,
+        chapter_id: c.chapter_id,
+        module: c.module ?? null,
+        class_level: c.class_level ?? null,
+        has_file: Boolean(c.storage_path),
+        has_link: Boolean(c.external_url),
+        created_at: c.created_at,
         locked: !allowed,
       });
     }
