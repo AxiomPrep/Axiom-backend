@@ -86,9 +86,16 @@ export function isSeededAdminEmail(email: string | null | undefined) {
 }
 
 /** JWT admin role, or seeded admin email header used by the Netlify admin desk. */
-export async function requireAdminAccess() {
+export async function requireAdminAccess(req?: Request) {
   const headerList = await headers();
-  const seedEmail = (headerList.get("x-admin-email") || "").trim().toLowerCase();
+  const seedEmail = (
+    req?.headers.get("x-admin-email") ||
+    headerList.get("x-admin-email") ||
+    headerList.get("X-Admin-Email") ||
+    ""
+  )
+    .trim()
+    .toLowerCase();
   if (seedEmail && isSeededAdminEmail(seedEmail)) {
     const admin = createAdminClient();
     const { data: profile } = await admin

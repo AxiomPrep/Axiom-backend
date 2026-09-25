@@ -7,6 +7,8 @@ import { uploadContentBytes } from "@/lib/uploads";
 import { ensureChapter, ensureFacultyTeacher } from "@/lib/faculty";
 import { ApiError } from "@/lib/types";
 
+export const runtime = "nodejs";
+
 const MODULES = new Set([
   "lectures",
   "problem_solving",
@@ -40,32 +42,83 @@ function looksLikeYoutube(url: string) {
   return /youtube\.com|youtu\.be/i.test(url);
 }
 
+type IncomingFile = {
+  filename: string;
+  bytes: ArrayBuffer;
+  contentType?: string;
+};
+
+function blobLike(value: unknown): value is Blob {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Blob).arrayBuffer === "function" &&
+    typeof (value as Blob).size === "number" &&
+    (value as Blob).size > 0
+  );
+}
+
+async function fileFromFormPart(value: FormDataEntryValue | null, fallbackName: string): Promise<IncomingFile | null> {
+  if (!value || typeof value === "string") return null;
+  if (!blobLike(value)) return null;
+  const named = value as Blob & { name?: string; type?: string };
+  return {
+    filename: (named.name && String(named.name).trim()) || fallbackName,
+    bytes: await value.arrayBuffer(),
+    contentType: named.type || undefined,
+  };
+}
+
+function fileFromBase64(raw: unknown, filename: string, contentType?: string): IncomingFile | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const cleaned = raw.trim().replace(/^data:[^;]+;base64,/, "").replace(/\s/g, "");
+  if (!cleaned) return null;
+  const buf = Buffer.from(cleaned, "base64");
+  if (!buf.length) return null;
+  return {
+    filename: filename || "upload.bin",
+    bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    contentType,
+  };
+}
+
+function field(form: FormData, ...keys: string[]) {
+  for (const key of keys) {
+    const value = form.get(key);
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
 async function parsePayload(req: Request) {
   const ctype = req.headers.get("content-type") || "";
-  if (ctype.includes("multipart/form-data")) {
+  if (ctype.includes("multipart/form-data") || ctype.includes("application/x-www-form-urlencoded")) {
     const form = await req.formData();
-    const file = form.get("file");
+    const fallbackName = field(form, "file_name", "filename") || "upload.bin";
+    const file =
+      (await fileFromFormPart(form.get("file"), fallbackName)) ||
+      (await fileFromFormPart(form.get("upload"), fallbackName)) ||
+      (await fileFromFormPart(form.get("attachment"), fallbackName)) ||
+      fileFromBase64(form.get("file_base64"), fallbackName, field(form, "file_content_type") || undefined);
     return {
-      title: String(form.get("title") || "").trim(),
-      destination: String(form.get("destination") || form.get("destination_id") || "").trim(),
-      moduleKey: String(form.get("module") || form.get("slot_id") || "").trim(),
-      teacher: String(form.get("teacher") || "").trim() || null,
-      subject_id: String(form.get("subject_id") || form.get("subject") || "").trim() || null,
-      chapter_id: String(form.get("chapter_id") || form.get("chapter") || "").trim() || null,
-      class_level: String(form.get("class_level") || form.get("class") || "").trim() || null,
-      external_url:
-        String(
-          form.get("external_url") || form.get("youtube_url") || form.get("pdf_url") || form.get("link") || ""
-        ).trim() || null,
-      type: String(form.get("type") || "").trim() || null,
-      description: String(form.get("description") || "").trim() || null,
-      is_published: String(form.get("is_published") || "true") !== "false",
-      is_free_preview: String(form.get("is_free_preview") || "false") === "true",
-      file: file instanceof File && file.size > 0 ? file : null,
+      title: field(form, "title"),
+      destination: field(form, "destination", "destination_id"),
+      moduleKey: field(form, "module", "slot_id"),
+      teacher: field(form, "teacher") || null,
+      subject_id: field(form, "subject_id", "subject") || null,
+      chapter_id: field(form, "chapter_id", "chapter") || null,
+      class_level: field(form, "class_level", "class") || null,
+      external_url: field(form, "external_url", "youtube_url", "pdf_url", "link") || null,
+      type: field(form, "type") || null,
+      description: field(form, "description") || null,
+      is_published: field(form, "is_published") !== "false",
+      is_free_preview: field(form, "is_free_preview") === "true",
+      file,
     };
   }
 
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const filename = String(body.file_name || body.filename || "upload.bin");
   return {
     title: String(body.title || "").trim(),
     destination: String(body.destination || body.destination_id || "").trim(),
@@ -87,13 +140,13 @@ async function parsePayload(req: Request) {
     description: body.description ? String(body.description) : null,
     is_published: body.is_published !== false,
     is_free_preview: body.is_free_preview === true,
-    file: null as File | null,
+    file: fileFromBase64(body.file_base64 || body.file, filename, body.file_content_type ? String(body.file_content_type) : undefined),
   };
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    await requireAdminAccess();
+    await requireAdminAccess(req);
     const admin = createAdminClient();
     const { data, error } = await admin.from("contents").select("*").order("created_at", { ascending: false });
     if (error) throw error;
@@ -105,7 +158,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const { profile } = await requireAdminAccess();
+    const { profile } = await requireAdminAccess(req);
     const payload = await parsePayload(req);
     if (!payload.title || payload.title.length < 2) {
       throw new ApiError(400, "title_required", "title is required");
@@ -114,12 +167,11 @@ export async function POST(req: Request) {
     let storagePath: string | null = null;
     let fileUrl: string | null = null;
     if (payload.file) {
-      const bytes = await payload.file.arrayBuffer();
       const uploaded = await uploadContentBytes({
         userId: profile.email || profile.id,
-        filename: payload.file.name || "upload.bin",
-        bytes,
-        contentType: payload.file.type || undefined,
+        filename: payload.file.filename || "upload.bin",
+        bytes: payload.file.bytes,
+        contentType: payload.file.contentType,
         folder: `admin/${(profile.email || profile.id).replace(/[^a-zA-Z0-9._-]/g, "_")}`,
       });
       storagePath = uploaded.storage_path;
@@ -132,7 +184,7 @@ export async function POST(req: Request) {
       throw new ApiError(400, "file_required", "Upload a PDF/Excel file or provide a YouTube/PDF link");
     }
 
-    const ext = payload.file?.name.split(".").pop()?.toLowerCase() || "";
+    const ext = payload.file?.filename.split(".").pop()?.toLowerCase() || "";
     const type =
       payload.type === "video" || payload.type === "note_pdf" || payload.type === "original"
         ? payload.type
@@ -218,7 +270,7 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    await requireAdminAccess();
+    await requireAdminAccess(req);
     const id = new URL(req.url).searchParams.get("id");
     if (!id || !UUID.test(id)) {
       throw new ApiError(400, "id_required", "id must be a content uuid");
