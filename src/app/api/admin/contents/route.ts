@@ -8,6 +8,7 @@ import { ensureChapter, ensureFacultyTeacher } from "@/lib/faculty";
 import { ApiError } from "@/lib/types";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const MODULES = new Set([
   "lectures",
@@ -40,6 +41,14 @@ function mapModule(raw: string | null): string | null {
 
 function looksLikeYoutube(url: string) {
   return /youtube\.com|youtu\.be/i.test(url);
+}
+
+function filenameWithExt(name: string, contentType?: string) {
+  const raw = (name || "").trim() || "upload";
+  if (/\.[a-z0-9]{2,8}$/i.test(raw)) return raw;
+  if ((contentType || "").includes("spreadsheet") || (contentType || "").includes("excel")) return `${raw}.xlsx`;
+  if ((contentType || "").includes("csv")) return `${raw}.csv`;
+  return `${raw.replace(/\.+$/, "")}.pdf`;
 }
 
 type IncomingFile = {
@@ -76,9 +85,9 @@ function fileFromBase64(raw: unknown, filename: string, contentType?: string): I
   const buf = Buffer.from(cleaned, "base64");
   if (!buf.length) return null;
   return {
-    filename: filename || "upload.bin",
+    filename: filenameWithExt(filename || "upload", contentType),
     bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
-    contentType,
+    contentType: contentType || "application/pdf",
   };
 }
 
@@ -94,7 +103,7 @@ async function parsePayload(req: Request) {
   const ctype = req.headers.get("content-type") || "";
   if (ctype.includes("multipart/form-data") || ctype.includes("application/x-www-form-urlencoded")) {
     const form = await req.formData();
-    const fallbackName = field(form, "file_name", "filename") || "upload.bin";
+    const fallbackName = filenameWithExt(field(form, "file_name", "filename") || "upload");
     const file =
       (await fileFromFormPart(form.get("file"), fallbackName)) ||
       (await fileFromFormPart(form.get("upload"), fallbackName)) ||
@@ -118,7 +127,7 @@ async function parsePayload(req: Request) {
   }
 
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-  const filename = String(body.file_name || body.filename || "upload.bin");
+  const filename = filenameWithExt(String(body.file_name || body.filename || "upload"), body.file_content_type ? String(body.file_content_type) : undefined);
   return {
     title: String(body.title || "").trim(),
     destination: String(body.destination || body.destination_id || "").trim(),
@@ -167,24 +176,41 @@ export async function POST(req: Request) {
     let storagePath: string | null = null;
     let fileUrl: string | null = null;
     if (payload.file) {
-      const uploaded = await uploadContentBytes({
-        userId: profile.email || profile.id,
-        filename: payload.file.filename || "upload.bin",
-        bytes: payload.file.bytes,
-        contentType: payload.file.contentType,
-        folder: `admin/${(profile.email || profile.id).replace(/[^a-zA-Z0-9._-]/g, "_")}`,
-      });
-      storagePath = uploaded.storage_path;
-      const signed = await createSignedContentUrl(storagePath);
-      fileUrl = signed.url;
+      const filename = filenameWithExt(payload.file.filename, payload.file.contentType);
+      try {
+        const uploaded = await uploadContentBytes({
+          userId: profile.email || profile.id,
+          filename,
+          bytes: payload.file.bytes,
+          contentType: payload.file.contentType,
+          folder: `admin/${(profile.email || profile.id).replace(/[^a-zA-Z0-9._-]/g, "_")}`,
+        });
+        storagePath = uploaded.storage_path;
+        const signed = await createSignedContentUrl(storagePath);
+        fileUrl = signed.url;
+      } catch (err) {
+        console.error("[admin/contents] invalid_extension_or_upload", {
+          filename,
+          contentType: payload.file.contentType,
+          bytes: payload.file.bytes.byteLength,
+          err,
+        });
+        throw err;
+      }
     }
 
     const link = payload.external_url?.trim() || null;
     if (!storagePath && !link) {
+      console.error("[admin/contents] file_required", {
+        title: payload.title,
+        filename: payload.file?.filename ?? null,
+        has_file: Boolean(payload.file),
+        has_link: Boolean(link),
+      });
       throw new ApiError(400, "file_required", "Upload a PDF/Excel file or provide a YouTube/PDF link");
     }
 
-    const ext = payload.file?.filename.split(".").pop()?.toLowerCase() || "";
+    const ext = filenameWithExt(payload.file?.filename || "", payload.file?.contentType).split(".").pop()?.toLowerCase() || "";
     const type =
       payload.type === "video" || payload.type === "note_pdf" || payload.type === "original"
         ? payload.type
