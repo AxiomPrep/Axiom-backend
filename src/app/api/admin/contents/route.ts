@@ -99,58 +99,76 @@ function field(form: FormData, ...keys: string[]) {
   return "";
 }
 
-async function parsePayload(req: Request) {
-  const ctype = req.headers.get("content-type") || "";
-  if (ctype.includes("multipart/form-data") || ctype.includes("application/x-www-form-urlencoded")) {
-    const form = await req.formData();
-    const fallbackName = filenameWithExt(field(form, "file_name", "filename") || "upload");
-    const file =
-      (await fileFromFormPart(form.get("file"), fallbackName)) ||
-      (await fileFromFormPart(form.get("upload"), fallbackName)) ||
-      (await fileFromFormPart(form.get("attachment"), fallbackName)) ||
-      fileFromBase64(form.get("file_base64"), fallbackName, field(form, "file_content_type") || undefined);
-    return {
-      title: field(form, "title"),
-      destination: field(form, "destination", "destination_id"),
-      moduleKey: field(form, "module", "slot_id"),
-      teacher: field(form, "teacher") || null,
-      subject_id: field(form, "subject_id", "subject") || null,
-      chapter_id: field(form, "chapter_id", "chapter") || null,
-      class_level: field(form, "class_level", "class") || null,
-      external_url: field(form, "external_url", "youtube_url", "pdf_url", "link") || null,
-      type: field(form, "type") || null,
-      description: field(form, "description") || null,
-      is_published: field(form, "is_published") !== "false",
-      is_free_preview: field(form, "is_free_preview") === "true",
-      file,
-    };
+function fieldFromBody(body: Record<string, unknown>, ...keys: string[]) {
+  for (const key of keys) {
+    const value = body[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
   }
+  return "";
+}
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-  const filename = filenameWithExt(String(body.file_name || body.filename || "upload"), body.file_content_type ? String(body.file_content_type) : undefined);
+function payloadFromFields(
+  get: (...keys: string[]) => string,
+  file: IncomingFile | null,
+  flags?: { published?: boolean; preview?: boolean }
+) {
   return {
-    title: String(body.title || "").trim(),
-    destination: String(body.destination || body.destination_id || "").trim(),
-    moduleKey: String(body.module || body.slot_id || "").trim(),
-    teacher: body.teacher ? String(body.teacher) : null,
-    subject_id: body.subject_id ? String(body.subject_id) : body.subject ? String(body.subject) : null,
-    chapter_id: body.chapter_id ? String(body.chapter_id) : body.chapter ? String(body.chapter) : null,
-    class_level: body.class_level ? String(body.class_level) : body.class ? String(body.class) : null,
-    external_url: body.external_url
-      ? String(body.external_url)
-      : body.youtube_url
-        ? String(body.youtube_url)
-        : body.pdf_url
-          ? String(body.pdf_url)
-          : body.link
-            ? String(body.link)
-            : null,
-    type: body.type ? String(body.type) : null,
-    description: body.description ? String(body.description) : null,
-    is_published: body.is_published !== false,
-    is_free_preview: body.is_free_preview === true,
-    file: fileFromBase64(body.file_base64 || body.file, filename, body.file_content_type ? String(body.file_content_type) : undefined),
+    title: get("title"),
+    destination: get("destination", "destination_id"),
+    moduleKey: get("module", "slot_id"),
+    teacher: get("teacher") || null,
+    subject_id: get("subject_id", "subject") || null,
+    chapter_id: get("chapter_id", "chapter") || null,
+    class_level: get("class_level", "class") || null,
+    external_url: get("external_url", "youtube_url", "pdf_url", "link") || null,
+    type: get("type") || null,
+    description: get("description") || null,
+    is_published: flags?.published ?? get("is_published") !== "false",
+    is_free_preview: flags?.preview ?? get("is_free_preview") === "true",
+    file,
   };
+}
+
+async function payloadFromForm(form: FormData) {
+  const fallbackName = filenameWithExt(field(form, "file_name", "filename") || "upload");
+  const file =
+    (await fileFromFormPart(form.get("file"), fallbackName)) ||
+    (await fileFromFormPart(form.get("upload"), fallbackName)) ||
+    (await fileFromFormPart(form.get("attachment"), fallbackName)) ||
+    fileFromBase64(form.get("file_base64"), fallbackName, field(form, "file_content_type") || undefined);
+  return payloadFromFields((...keys) => field(form, ...keys), file);
+}
+
+async function payloadFromJson(req: Request) {
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const filename = filenameWithExt(
+    String(body.file_name || body.filename || "upload"),
+    body.file_content_type ? String(body.file_content_type) : undefined
+  );
+  return payloadFromFields(
+    (...keys) => fieldFromBody(body, ...keys),
+    fileFromBase64(body.file_base64 || body.file, filename, body.file_content_type ? String(body.file_content_type) : undefined),
+    {
+      published: body.is_published !== false,
+      preview: body.is_free_preview === true,
+    }
+  );
+}
+
+async function parsePayload(req: Request) {
+  const ctype = (req.headers.get("content-type") || "").toLowerCase();
+  const copy = req.clone();
+  const looksForm =
+    ctype.includes("multipart/form-data") || ctype.includes("application/x-www-form-urlencoded");
+  if (looksForm) {
+    try {
+      return await payloadFromForm(await req.formData());
+    } catch (err) {
+      console.error("[admin/contents] formdata_parse_failed", err);
+      return payloadFromJson(copy);
+    }
+  }
+  return payloadFromJson(req);
 }
 
 export async function GET(req: Request) {
@@ -168,7 +186,17 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const { profile } = await requireAdminAccess(req);
-    const payload = await parsePayload(req);
+    let payload;
+    try {
+      payload = await parsePayload(req);
+    } catch (err) {
+      console.error("[admin/contents] body_parse_failed", err);
+      throw new ApiError(
+        400,
+        "invalid_body",
+        err instanceof Error ? err.message : "Could not read the upload body"
+      );
+    }
     if (!payload.title || payload.title.length < 2) {
       throw new ApiError(400, "title_required", "title is required");
     }
