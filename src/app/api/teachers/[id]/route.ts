@@ -23,7 +23,7 @@ export async function GET(_req: Request, ctx: Ctx) {
       .eq("id", id)
       .maybeSingle();
 
-    let contentsQ = await supabase
+    const first = await supabase
       .from("contents")
       .select(
         "id, title, type, description, is_free_preview, is_published, sort_order, batch_id, chapter_id, module, class_level, created_at"
@@ -31,18 +31,21 @@ export async function GET(_req: Request, ctx: Ctx) {
       .eq("teacher_id", id)
       .eq("is_published", true)
       .order("sort_order");
-    if (contentsQ.error && isSchemaError(contentsQ.error)) {
-      contentsQ = await supabase
-        .from("contents")
-        .select("id, title, type, description, is_free_preview, is_published, sort_order, batch_id, chapter_id, created_at")
-        .eq("teacher_id", id)
-        .eq("is_published", true)
-        .order("sort_order");
-    }
+    const contents =
+      first.error && isSchemaError(first.error)
+        ? (
+            await supabase
+              .from("contents")
+              .select("id, title, type, description, is_free_preview, is_published, sort_order, batch_id, chapter_id, created_at")
+              .eq("teacher_id", id)
+              .eq("is_published", true)
+              .order("sort_order")
+          ).data
+        : first.data;
 
     return json({
       teacher: { ...teacher, full_name: profile?.full_name, email: profile?.email },
-      contents: contentsQ.data ?? [],
+      contents: contents ?? [],
     });
   } catch (err) {
     return handleError(err);
