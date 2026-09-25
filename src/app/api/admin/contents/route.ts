@@ -155,20 +155,53 @@ async function payloadFromJson(req: Request) {
   );
 }
 
+function usableLink(url: string | null) {
+  if (!url) return null;
+  const u = url.trim();
+  if (!/^https?:\/\//i.test(u)) return null;
+  if (u.includes("...")) return null;
+  return u;
+}
+
+function titleFromFile(file: IncomingFile | null) {
+  const name = (file?.filename || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+  return name.length >= 2 ? name : "";
+}
+
 async function parsePayload(req: Request) {
+  const url = new URL(req.url);
+  const q = (key: string) => url.searchParams.get(key)?.trim() || "";
+  const h = (key: string) => req.headers.get(key)?.trim() || "";
   const ctype = (req.headers.get("content-type") || "").toLowerCase();
   const copy = req.clone();
   const looksForm =
     ctype.includes("multipart/form-data") || ctype.includes("application/x-www-form-urlencoded");
+
+  let parsed;
   if (looksForm) {
     try {
-      return await payloadFromForm(await req.formData());
+      parsed = await payloadFromForm(await req.formData());
     } catch (err) {
       console.error("[admin/contents] formdata_parse_failed", err);
-      return payloadFromJson(copy);
+      parsed = await payloadFromJson(copy);
     }
+  } else {
+    parsed = await payloadFromJson(req);
   }
-  return payloadFromJson(req);
+
+  parsed.title =
+    parsed.title ||
+    q("title") ||
+    h("x-admin-title") ||
+    titleFromFile(parsed.file);
+  parsed.destination = parsed.destination || q("destination") || h("x-admin-destination");
+  parsed.moduleKey = parsed.moduleKey || q("module") || h("x-admin-module");
+  parsed.teacher = parsed.teacher || q("teacher") || h("x-admin-teacher") || null;
+  parsed.subject_id = parsed.subject_id || q("subject") || h("x-admin-subject") || null;
+  parsed.chapter_id = parsed.chapter_id || q("chapter") || h("x-admin-chapter") || null;
+  parsed.class_level = parsed.class_level || q("class_level") || h("x-admin-class") || null;
+  parsed.external_url = usableLink(parsed.external_url || q("external_url") || q("pdf_url") || q("youtube_url"));
+  return parsed;
 }
 
 export async function GET(req: Request) {
@@ -198,6 +231,11 @@ export async function POST(req: Request) {
       );
     }
     if (!payload.title || payload.title.length < 2) {
+      console.error("[admin/contents] title_required", {
+        title: payload.title,
+        filename: payload.file?.filename ?? null,
+        destination: payload.destination,
+      });
       throw new ApiError(400, "title_required", "title is required");
     }
 

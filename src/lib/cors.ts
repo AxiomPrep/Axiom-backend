@@ -47,7 +47,7 @@ export function applyCors(res: NextResponse, origin: string | null) {
   res.headers.set("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
   res.headers.set(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-Requested-With, x-admin-email"
+    "Content-Type, Authorization, X-Requested-With, x-admin-email, x-admin-title, x-admin-destination, x-admin-teacher, x-admin-subject, x-admin-chapter, x-admin-class, x-admin-module"
   );
   res.headers.set("Access-Control-Expose-Headers", "Authorization");
   res.headers.set("Vary", "Origin");
