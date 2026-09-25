@@ -151,7 +151,7 @@ export async function POST(req: Request) {
     if (payload.subject_id && !UUID.test(payload.subject_id)) notes.push(`subject:${payload.subject_id}`);
     if (payload.chapter_id && !UUID.test(payload.chapter_id)) notes.push(`chapter:${payload.chapter_id}`);
 
-    const module = mapModule(payload.destination) || mapModule(payload.chapter_id);
+    const contentModule = mapModule(payload.destination) || mapModule(payload.chapter_id);
     const classLevel = payload.class_level === "11" || payload.class_level === "12" ? payload.class_level : null;
     const chapterId = payload.chapter_id && UUID.test(payload.chapter_id) ? payload.chapter_id : null;
     const teacherId = UUID.test(profile.id) && profile.id !== "00000000-0000-0000-0000-000000000000" ? profile.id : null;
@@ -169,7 +169,7 @@ export async function POST(req: Request) {
       external_url: link,
       chapter_id: chapterId,
       teacher_id: teacherId,
-      module,
+      module: contentModule,
       class_level: classLevel,
       is_published: payload.is_published,
       is_free_preview: payload.is_free_preview,
@@ -177,7 +177,9 @@ export async function POST(req: Request) {
 
     let { data, error } = await admin.from("contents").insert(row).select("*").single();
     if (error && isSchemaError(error)) {
-      const { module: _m, class_level: _c, ...base } = row;
+      const base = { ...row };
+      delete base.module;
+      delete base.class_level;
       const retry = await admin.from("contents").insert(base).select("*").single();
       data = retry.data;
       error = retry.error;
