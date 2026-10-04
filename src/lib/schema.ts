@@ -11,6 +11,7 @@ export function isSchemaError(error: { code?: string; message?: string } | null 
     msg.includes("does not exist") ||
     msg.includes("could not find a relationship") ||
     msg.includes("could not find the table") ||
+    msg.includes("could not find the '") ||
     msg.includes("schema cache")
   );
 }

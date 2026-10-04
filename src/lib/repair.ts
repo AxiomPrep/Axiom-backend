@@ -1,6 +1,63 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSchemaError } from "@/lib/schema";
 
+type MentorshipPlanSeed = {
+  name: string;
+  slug: string;
+  type: "one_time";
+  price_paise: number;
+  duration_days: number;
+  features: Record<string, unknown>;
+  tagline: string;
+  includes_platform: boolean;
+  mentorship_tier: "a" | "b";
+  sort_order: number;
+  is_active: boolean;
+};
+
+async function upsertMentorshipPlan(
+  admin: ReturnType<typeof createAdminClient>,
+  plan: MentorshipPlanSeed
+) {
+  const basic = {
+    name: plan.name,
+    type: plan.type,
+    price_paise: plan.price_paise,
+    duration_days: plan.duration_days,
+    features: plan.features,
+    is_active: plan.is_active,
+  };
+
+  let existingId: string | null = null;
+  const bySlug = await admin.from("plans").select("id").eq("slug", plan.slug).maybeSingle();
+  if (!bySlug.error && bySlug.data?.id) {
+    existingId = bySlug.data.id;
+  } else {
+    const byName = await admin.from("plans").select("id").eq("name", plan.name).maybeSingle();
+    if (!byName.error && byName.data?.id) existingId = byName.data.id;
+  }
+
+  if (existingId) {
+    const fullUpdate = await admin.from("plans").update(plan).eq("id", existingId);
+    if (!fullUpdate.error) return `plan_updated:${plan.slug}`;
+    if (!isSchemaError(fullUpdate.error)) return `plan_update_${plan.slug}:${fullUpdate.error.message}`;
+
+    const basicUpdate = await admin.from("plans").update(basic).eq("id", existingId);
+    return basicUpdate.error
+      ? `plan_update_${plan.slug}:${basicUpdate.error.message}`
+      : `plan_updated_basic:${plan.slug}`;
+  }
+
+  const fullInsert = await admin.from("plans").insert(plan);
+  if (!fullInsert.error) return `plan_inserted:${plan.slug}`;
+  if (!isSchemaError(fullInsert.error)) return `plan_insert_${plan.slug}:${fullInsert.error.message}`;
+
+  const basicInsert = await admin.from("plans").insert(basic);
+  return basicInsert.error
+    ? `plan_insert_${plan.slug}:${basicInsert.error.message}`
+    : `plan_inserted_basic:${plan.slug}`;
+}
+
 const SAMPLE_QUESTIONS = [
   {
     stem: "The SI unit of force is:",
@@ -115,7 +172,7 @@ export async function repairCatalog() {
     notes.push(`contents_ok:${contentCount ?? 0}`);
   }
 
-  const mentorshipPlans: Array<Record<string, unknown>> = [
+  const mentorshipPlans: MentorshipPlanSeed[] = [
     {
       name: "IIT-JEE Mentorship Gold",
       slug: "jee-mentorship-gold",
@@ -171,21 +228,20 @@ export async function repairCatalog() {
   ];
 
   for (const plan of mentorshipPlans) {
-    const slug = String(plan.slug);
-    const { data: existing } = await admin.from("plans").select("id").eq("slug", slug).maybeSingle();
-    if (existing?.id) {
-      const { error } = await admin.from("plans").update(plan).eq("id", existing.id);
-      notes.push(error ? `plan_update_${slug}:${error.message}` : `plan_updated:${slug}`);
-    } else {
-      const { error } = await admin.from("plans").insert(plan);
-      notes.push(error ? `plan_insert_${slug}:${error.message}` : `plan_inserted:${slug}`);
-    }
+    const result = await upsertMentorshipPlan(admin, plan);
+    notes.push(result);
   }
 
-  await admin
+  const deactivate = await admin
     .from("plans")
     .update({ is_active: false })
     .in("slug", ["mentorship-a", "mentorship-b"]);
+  if (deactivate.error && isSchemaError(deactivate.error)) {
+    await admin
+      .from("plans")
+      .update({ is_active: false })
+      .in("name", ["Mentorship A", "Mentorship B"]);
+  }
 
   const counts = {
     subjects: subjects?.length ?? 0,
