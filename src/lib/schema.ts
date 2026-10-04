@@ -5,9 +5,11 @@ export function isSchemaError(error: { code?: string; message?: string } | null 
   return (
     code === "42703" ||
     code === "42P01" ||
+    code === "PGRST200" ||
     code === "PGRST204" ||
     code === "PGRST205" ||
     msg.includes("does not exist") ||
+    msg.includes("could not find a relationship") ||
     msg.includes("could not find the table") ||
     msg.includes("schema cache")
   );
