@@ -1,18 +1,20 @@
 -- Product pricing + NCERT shelf (run after 010_engagement.sql)
 
--- Deactivate old commercial plans (keep Free Trial)
+-- Deactivate old commercial plans (keep Free Trial + current mentorship catalog)
 update public.plans
 set is_active = false
 where type <> 'trial'
   and coalesce(slug, '') not in (
     'axiom-complete',
-    'mentorship-a',
-    'mentorship-b',
+    'jee-mentorship-gold',
+    'jee-mentorship-diamond',
+    'neet-mentorship-gold',
+    'neet-mentorship-platinum',
     'complete-mentorship-a',
     'complete-mentorship-b'
   );
 
--- Upsert the 5 subscription plans from product doc
+-- Upsert platform + mentorship plans used by checkout
 insert into public.plans (
   name, slug, type, price_paise, duration_days, features, tagline,
   includes_platform, mentorship_tier, sort_order, is_active
@@ -31,29 +33,55 @@ insert into public.plans (
   true
 ),
 (
-  'Mentorship A',
-  'mentorship-a',
-  'subscription',
-  24900,
+  'IIT-JEE Mentorship Gold',
+  'jee-mentorship-gold',
+  'one_time',
+  39900,
   30,
-  '{"platform":false,"mentorship_a":true}'::jsonb,
-  'GMC & NIT Student Mentors · No Platform Features',
+  '{"platform":false,"mentorship_a":true,"track":"jee"}'::jsonb,
+  'IIT-JEE · GMC & NIT student mentors',
   false,
   'a',
-  2,
+  10,
   true
 ),
 (
-  'Mentorship B',
-  'mentorship-b',
-  'subscription',
-  44900,
+  'IIT-JEE Mentorship Diamond',
+  'jee-mentorship-diamond',
+  'one_time',
+  79900,
   30,
-  '{"platform":false,"mentorship_b":true}'::jsonb,
-  'Top Mentors: AIIMS · IIT Delhi · IIT Bombay · ISI Kolkata',
+  '{"platform":false,"mentorship_b":true,"track":"jee"}'::jsonb,
+  'IIT-JEE · AIIMS · IIT Delhi · IIT Bombay · ISI Kolkata',
   false,
   'b',
-  3,
+  11,
+  true
+),
+(
+  'NEET Mentorship Gold',
+  'neet-mentorship-gold',
+  'one_time',
+  39900,
+  30,
+  '{"platform":false,"mentorship_a":true,"track":"neet"}'::jsonb,
+  'NEET · Brilliancy Mentors · Gold',
+  false,
+  'a',
+  12,
+  true
+),
+(
+  'NEET Mentorship Platinum',
+  'neet-mentorship-platinum',
+  'one_time',
+  84900,
+  30,
+  '{"platform":false,"mentorship_b":true,"track":"neet"}'::jsonb,
+  'NEET · Brilliancy Mentors · Platinum',
+  false,
+  'b',
+  13,
   true
 ),
 (
@@ -67,7 +95,7 @@ insert into public.plans (
   true,
   'a',
   4,
-  true
+  false
 ),
 (
   'Complete + Mentorship B',
@@ -80,10 +108,11 @@ insert into public.plans (
   true,
   'b',
   5,
-  true
+  false
 )
 on conflict (slug) do update set
   name = excluded.name,
+  type = excluded.type,
   price_paise = excluded.price_paise,
   duration_days = excluded.duration_days,
   features = excluded.features,
@@ -91,7 +120,7 @@ on conflict (slug) do update set
   includes_platform = excluded.includes_platform,
   mentorship_tier = excluded.mentorship_tier,
   sort_order = excluded.sort_order,
-  is_active = true;
+  is_active = excluded.is_active;
 
 -- Keep trial active with platform preview
 update public.plans

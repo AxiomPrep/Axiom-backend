@@ -115,6 +115,78 @@ export async function repairCatalog() {
     notes.push(`contents_ok:${contentCount ?? 0}`);
   }
 
+  const mentorshipPlans: Array<Record<string, unknown>> = [
+    {
+      name: "IIT-JEE Mentorship Gold",
+      slug: "jee-mentorship-gold",
+      type: "one_time",
+      price_paise: 39900,
+      duration_days: 30,
+      features: { platform: false, mentorship_a: true, track: "jee" },
+      tagline: "IIT-JEE · GMC & NIT student mentors",
+      includes_platform: false,
+      mentorship_tier: "a",
+      sort_order: 10,
+      is_active: true,
+    },
+    {
+      name: "IIT-JEE Mentorship Diamond",
+      slug: "jee-mentorship-diamond",
+      type: "one_time",
+      price_paise: 79900,
+      duration_days: 30,
+      features: { platform: false, mentorship_b: true, track: "jee" },
+      tagline: "IIT-JEE · AIIMS · IIT Delhi · IIT Bombay · ISI Kolkata",
+      includes_platform: false,
+      mentorship_tier: "b",
+      sort_order: 11,
+      is_active: true,
+    },
+    {
+      name: "NEET Mentorship Gold",
+      slug: "neet-mentorship-gold",
+      type: "one_time",
+      price_paise: 39900,
+      duration_days: 30,
+      features: { platform: false, mentorship_a: true, track: "neet" },
+      tagline: "NEET · Brilliancy Mentors · Gold",
+      includes_platform: false,
+      mentorship_tier: "a",
+      sort_order: 12,
+      is_active: true,
+    },
+    {
+      name: "NEET Mentorship Platinum",
+      slug: "neet-mentorship-platinum",
+      type: "one_time",
+      price_paise: 84900,
+      duration_days: 30,
+      features: { platform: false, mentorship_b: true, track: "neet" },
+      tagline: "NEET · Brilliancy Mentors · Platinum",
+      includes_platform: false,
+      mentorship_tier: "b",
+      sort_order: 13,
+      is_active: true,
+    },
+  ];
+
+  for (const plan of mentorshipPlans) {
+    const slug = String(plan.slug);
+    const { data: existing } = await admin.from("plans").select("id").eq("slug", slug).maybeSingle();
+    if (existing?.id) {
+      const { error } = await admin.from("plans").update(plan).eq("id", existing.id);
+      notes.push(error ? `plan_update_${slug}:${error.message}` : `plan_updated:${slug}`);
+    } else {
+      const { error } = await admin.from("plans").insert(plan);
+      notes.push(error ? `plan_insert_${slug}:${error.message}` : `plan_inserted:${slug}`);
+    }
+  }
+
+  await admin
+    .from("plans")
+    .update({ is_active: false })
+    .in("slug", ["mentorship-a", "mentorship-b"]);
+
   const counts = {
     subjects: subjects?.length ?? 0,
     chapters: chapters?.length ?? 0,

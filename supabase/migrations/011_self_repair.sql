@@ -21,6 +21,13 @@ begin
   end;
 
   begin
+    alter table public.payment_orders add column if not exists razorpay_payment_id text;
+    notes := array_append(notes, 'payment_orders_columns');
+  exception when others then
+    notes := array_append(notes, 'payment_orders_skip');
+  end;
+
+  begin
     alter table public.subjects add column if not exists chapter_count_estimate integer not null default 0;
     alter table public.subjects add column if not exists question_count_estimate integer not null default 0;
     alter table public.subjects add column if not exists blurb text;

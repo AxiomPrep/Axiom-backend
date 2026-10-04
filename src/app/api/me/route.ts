@@ -20,7 +20,22 @@ export async function GET() {
       .eq("user_id", profile.id)
       .gte("valid_until", new Date().toISOString());
 
-    return json({ profile, subscription, entitlements: entitlements ?? [] });
+    const { data: mentorshipRows } = await supabase
+      .from("mentorship_enrollments")
+      .select("*")
+      .eq("user_id", profile.id)
+      .eq("status", "active")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const mentorship = mentorshipRows?.[0] ?? null;
+
+    return json({
+      profile,
+      subscription,
+      entitlements: entitlements ?? [],
+      mentorship,
+      mentorship_tier: mentorship?.tier ?? null,
+    });
   } catch (err) {
     return handleError(err);
   }

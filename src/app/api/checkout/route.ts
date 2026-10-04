@@ -17,6 +17,7 @@ export async function POST(req: Request) {
     const body = schema.parse(await req.json());
 
     let amount = 0;
+    let description = "Axiom Prep";
     let planId: string | null = null;
     let batchId: string | null = null;
 
@@ -33,6 +34,7 @@ export async function POST(req: Request) {
       }
       amount = plan.price_paise;
       planId = plan.id;
+      description = plan.name;
     }
 
     if (body.batch_id) {
@@ -45,6 +47,7 @@ export async function POST(req: Request) {
       if (error || !batch) throw new ApiError(404, "batch_not_found", "Batch not found");
       amount = batch.price_paise;
       batchId = batch.id;
+      description = batch.title;
     }
 
     const razorpay = getRazorpay();
@@ -74,6 +77,7 @@ export async function POST(req: Request) {
       amount,
       currency: "INR",
       key_id: process.env.RAZORPAY_KEY_ID,
+      description,
     });
   } catch (err) {
     return handleError(err);
