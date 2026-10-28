@@ -1,0 +1,8 @@
+# Minimal config so `supabase functions deploy api` works against the hosted project.
+# Set project_id via `supabase link` — do not commit secrets.
+
+[functions.api]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/api/index.ts"
+import_map = "./functions/api/deno.json"

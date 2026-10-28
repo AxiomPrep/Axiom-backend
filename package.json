@@ -10,7 +10,9 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "sync:edge-api": "node scripts/sync-edge-api.mjs",
+    "verify:edge-api": "node scripts/sync-edge-api.mjs && node scripts/verify-edge-api.mjs && node scripts/verify-edge-methods.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
